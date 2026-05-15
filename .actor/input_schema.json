@@ -31,8 +31,6 @@
       "title": "Maximum Jobs",
       "type": "integer",
       "description": "Maximum number of job listings to collect.",
-      "minimum": 1,
-      "maximum": 10000,
       "default": 20,
       "prefill": 20,
       "editor": "number"
@@ -41,8 +39,6 @@
       "title": "Maximum Pages",
       "type": "integer",
       "description": "Maximum number of search result pages to process.",
-      "minimum": 1,
-      "maximum": 100,
       "default": 10,
       "prefill": 10,
       "editor": "number"
