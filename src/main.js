@@ -377,12 +377,9 @@ await Actor.main(async () => {
 
         try {
             autoProxy = await Actor.createProxyConfiguration({ useApifyProxy: true });
-            if (autoProxy) {
-                log.info('Auto-healing enabled: Apify proxy fallback is available for blocked requests.');
-            }
         } catch (error) {
             autoProxy = null;
-            log.warning(`Auto-healing: unable to initialize Apify proxy fallback (${error.message}).`);
+            log.debug(`Auto-healing: unable to initialize Apify proxy fallback (${error.message}).`);
         }
 
         return autoProxy || undefined;
@@ -396,9 +393,10 @@ await Actor.main(async () => {
         label,
         headers = DEFAULT_API_HEADERS,
         allowStatuses = [200],
+        maxAttempts = 5,
+        logRetryWarnings = true,
+        logAutoProxyEvents = true,
     }) => {
-        const maxAttempts = 5;
-
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             const proxyPool = [proxy];
 
@@ -429,16 +427,16 @@ await Actor.main(async () => {
                         throw new Error(`HTTP ${status}`);
                     }
 
-                    if (usingAutoProxy) {
-                        log.info(`Auto-healing: ${label} succeeded via Apify proxy fallback.`);
+                    if (usingAutoProxy && logAutoProxyEvents) {
+                        log.debug(`Auto-healing: ${label} succeeded via Apify proxy fallback.`);
                     }
 
                     return responseType === 'json' ? response.body : String(response.body);
                 } catch (error) {
                     lastAttemptError = error;
 
-                    if (usingAutoProxy) {
-                        log.warning(`Auto-healing proxy attempt failed for ${label}: ${error.message}`);
+                    if (usingAutoProxy && logAutoProxyEvents) {
+                        log.debug(`Auto-healing proxy attempt failed for ${label}: ${error.message}`);
                     }
                 }
             }
@@ -451,14 +449,16 @@ await Actor.main(async () => {
                 throw new Error(`${label} failed after ${maxAttempts} attempts: ${lastAttemptError?.message || 'Unknown error'}`);
             }
 
-            log.warning(`${label} failed on attempt ${attempt}/${maxAttempts} (${lastAttemptError?.message || 'Unknown error'}), retrying in ${backoffMs}ms`);
+            if (logRetryWarnings) {
+                log.warning(`${label} failed on attempt ${attempt}/${maxAttempts} (${lastAttemptError?.message || 'Unknown error'}), retrying in ${backoffMs}ms`);
+            }
             await sleep(backoffMs);
         }
 
         throw new Error(`${label} failed unexpectedly`);
     };
 
-    const resolveWorkingBuildId = async ({ reason, extraCandidates = [] } = {}) => {
+    const resolveWorkingBuildId = async ({ extraCandidates = [] } = {}) => {
         const candidateBuildIds = new Set();
 
         for (const candidate of extraCandidates) {
@@ -474,21 +474,50 @@ await Actor.main(async () => {
             : parseBuildIdFromText(cachedBuildIdEntry?.buildId);
         if (isLikelyBuildId(cachedBuildId)) {
             candidateBuildIds.add(cachedBuildId);
-            log.info(`Auto-healing: loaded cached build ID candidate ${cachedBuildId}.`);
         }
 
         const discoveryBuildId = await readBuildIdFromApiDiscoveryDoc();
         if (isLikelyBuildId(discoveryBuildId)) {
             candidateBuildIds.add(discoveryBuildId);
-            log.info(`Auto-healing: loaded build ID candidate from API_DISCOVERY.md (${discoveryBuildId}).`);
+        }
+
+        const validateBuildIdCandidate = async (candidateBuildId) => {
+            try {
+                const candidatePayload = await fetchWithRetry({
+                    url: buildApiUrl(candidateBuildId, 1),
+                    responseType: 'json',
+                    label: `Build ID validation (${candidateBuildId})`,
+                    headers: withReferer(DEFAULT_API_HEADERS, buildSearchUrl(1)),
+                    maxAttempts: 2,
+                    logRetryWarnings: false,
+                    logAutoProxyEvents: false,
+                });
+
+                const candidateJobs = extractJobsFromPayload(candidatePayload);
+                if (!Array.isArray(candidateJobs) || candidateJobs.length === 0) {
+                    return null;
+                }
+
+                await Actor.setValue(BUILD_ID_CACHE_KEY, {
+                    buildId: candidateBuildId,
+                    discoveredAt: new Date().toISOString(),
+                });
+
+                return candidateBuildId;
+            } catch {
+                return null;
+            }
+        };
+
+        for (const candidateBuildId of candidateBuildIds) {
+            const workingBuildId = await validateBuildIdCandidate(candidateBuildId);
+            if (workingBuildId) return workingBuildId;
         }
 
         const discoveryUrls = [
             startUrl || buildSearchUrl(1),
-            buildSearchUrl(1),
             'https://remote.co/remote-jobs/search',
             'https://remote.co/remote-jobs',
-            'https://remote.co/',
         ].filter((url, index, array) => hasValue(url) && array.indexOf(url) === index);
 
         for (const url of discoveryUrls) {
@@ -498,51 +527,24 @@ await Actor.main(async () => {
                     responseType: 'text',
                     label: `Build ID discovery request (${url})`,
                     headers: withReferer(DEFAULT_HTML_HEADERS, 'https://remote.co/'),
+                    maxAttempts: 2,
+                    logRetryWarnings: false,
+                    logAutoProxyEvents: false,
                 });
-
                 const discoveredBuildId = extractBuildIdFromHtml(html) || parseBuildIdFromText(html);
-                if (isLikelyBuildId(discoveredBuildId)) {
-                    candidateBuildIds.add(discoveredBuildId);
-                    log.info(`Discovered build ID candidate ${discoveredBuildId} from ${url}`);
-                } else {
-                    log.warning(`Build ID not found in HTML response from ${url}`);
-                }
-            } catch (error) {
-                log.warning(`Build ID discovery failed for ${url}: ${error.message}`);
-            }
-        }
+                if (!isLikelyBuildId(discoveredBuildId)) continue;
 
-        for (const candidateBuildId of candidateBuildIds) {
-            try {
-                const candidatePayload = await fetchWithRetry({
-                    url: buildApiUrl(candidateBuildId, 1),
-                    responseType: 'json',
-                    label: `Build ID validation (${candidateBuildId})`,
-                    headers: withReferer(DEFAULT_API_HEADERS, buildSearchUrl(1)),
-                });
-
-                const candidateJobs = extractJobsFromPayload(candidatePayload);
-                if (!Array.isArray(candidateJobs) || candidateJobs.length === 0) {
-                    log.warning(`Build ID candidate ${candidateBuildId} returned no jobs on validation.`);
-                    continue;
-                }
-
-                await Actor.setValue(BUILD_ID_CACHE_KEY, {
-                    buildId: candidateBuildId,
-                    discoveredAt: new Date().toISOString(),
-                });
-
-                log.info(`Build ID validation succeeded with candidate ${candidateBuildId}.`, { reason });
-                return candidateBuildId;
-            } catch (error) {
-                log.warning(`Build ID candidate ${candidateBuildId} rejected: ${error.message}`);
+                const workingBuildId = await validateBuildIdCandidate(discoveredBuildId);
+                if (workingBuildId) return workingBuildId;
+            } catch {
+                // Build ID discovery fallback should stay silent to avoid noisy logs.
             }
         }
 
         throw new Error('Unable to discover a working Remote.co Next.js build ID after trying cached, documented, and live discovery paths.');
     };
 
-    let buildId = await resolveWorkingBuildId({ reason: 'initial discovery' });
+    let buildId = await resolveWorkingBuildId();
 
     const seen = new Set();
     let saved = 0;
@@ -553,7 +555,6 @@ await Actor.main(async () => {
         location,
         resultsWanted,
         maxPages,
-        buildId,
     });
 
     while (saved < resultsWanted && page <= maxPages) {
@@ -567,6 +568,7 @@ await Actor.main(async () => {
                     responseType: 'json',
                     label: `Search API page ${page}`,
                     headers: withReferer(DEFAULT_API_HEADERS, buildSearchUrl(page)),
+                    logAutoProxyEvents: false,
                 });
                 break;
             } catch (error) {
@@ -575,7 +577,6 @@ await Actor.main(async () => {
 
                 log.warning(`Search API page ${page} failed with ${error.message}. Attempting build ID auto-refresh.`);
                 buildId = await resolveWorkingBuildId({
-                    reason: `runtime refresh on page ${page}`,
                     extraCandidates: [buildId],
                 });
             }
