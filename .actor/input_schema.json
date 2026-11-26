@@ -1,6 +1,6 @@
 {
   "title": "Remote.co Jobs Scraper",
-  "description": "Extract remote job listings from Remote.co using structured source data with richer job fields.",
+  "description": "Extract remote job listings from Remote.co with salary, location and job type data.",
   "type": "object",
   "schemaVersion": 1,
   "properties": {
@@ -9,8 +9,7 @@
       "type": "string",
       "description": "Optional Remote.co search URL. Can include searchkeyword and page query parameters.",
       "editor": "textfield",
-      "pattern": "^https?://.*remote\\.co.*$",
-      "prefill": "https://remote.co/remote-jobs/search?searchkeyword=software+engineer"
+      "pattern": "^https?://.*remote\\.co.*$"
     },
     "keyword": {
       "title": "Search Keyword",
@@ -24,15 +23,13 @@
       "title": "Location (Optional)",
       "type": "string",
       "description": "Filter by location. Leave empty for worldwide remote jobs.",
-      "editor": "textfield",
-      "prefill": ""
+      "editor": "textfield"
     },
     "results_wanted": {
       "title": "Maximum Jobs",
       "type": "integer",
-      "description": "Maximum number of job listings to collect.",
+      "description": "Maximum number of job listings to collect. Remote.co returns 50 per page.",
       "default": 20,
-      "prefill": 20,
       "editor": "number"
     },
     "max_pages": {
@@ -40,7 +37,6 @@
       "type": "integer",
       "description": "Maximum number of search result pages to process.",
       "default": 10,
-      "prefill": 10,
       "editor": "number"
     },
     "proxyConfiguration": {
