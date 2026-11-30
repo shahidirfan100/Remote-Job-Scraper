@@ -172,3 +172,12 @@ export const parseStartUrl = (startUrl) => {
         return { keyword: '', page: 1 };
     }
 };
+
+// A supplied startUrl is explicit URL mode: input.keyword may be the schema default.
+export const resolveSearch = (input) => {
+    const start = parseStartUrl(input?.startUrl);
+    return {
+        keyword: start.keyword || String(input?.keyword ?? '').trim(),
+        page: start.page,
+    };
+};

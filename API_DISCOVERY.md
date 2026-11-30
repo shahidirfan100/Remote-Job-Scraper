@@ -26,6 +26,8 @@ not blocked.
 | Page size | fixed at 50 (`resultPerPage`) |
 | Required headers | none beyond a normal browser profile; impit's chrome profile is enough |
 | Stale buildId | data route returns `404 text/html`, so buildId is re-read and the request retried once |
+| Blocked request | buildId page or data route returns `403`, a challenge page with `200 text/html`, or tarpits: the run opens one new session (fresh proxy IP, chrome -> firefox profile) and reads the buildId again, then retries the page once |
+| Recovery budget | one recovery per page. Page 1 failure ends the run with the HTTP status; a later page stops pagination and keeps the jobs already saved |
 
 Observed buildId at capture time: `2vo5MqLA1ioSZFiIdhApq` (changes on every deploy, never hardcode).
 
@@ -93,6 +95,17 @@ Notes on fields:
 - `applyUrl` was `null` in all 50 sampled results.
 - `salaryMin` / `salaryMax` are `0` when the listing has no structured range; `salaryRange` holds the text.
 
+## Flow and single points of failure
+
+1. `GET /company/remote-jobs` -> buildId. **Single HTML dependency.** A `403`, a tarpit or a page
+   without `__NEXT_DATA__` is retried once with a new session (new proxy IP, firefox profile).
+   Failure here ends the run before any data exists.
+2. `GET /_next/data/<buildId>/remote-jobs/search.json?...&page=N` -> 50 jobs.
+   A `404` means the buildId is stale and is re-read once.
+   A `403`, `429`, `5xx` or a non-JSON `200` triggers one session refresh plus a new buildId.
+3. Map + client-side location filter + id dedupe -> `Dataset.pushData` per page.
+   Each page is pushed before the next request, so a later failure never discards saved jobs.
+
 ## Pagination
 
 - `page` is 1-based, 50 results per page, `page=N` returns a different set (page 1 vs page 2 shared 3 ids).
@@ -154,6 +167,18 @@ Notes on fields:
 
 No target-required headers were found beyond the client's own browser profile. No proxy was needed.
 
+Profile sensitivity, measured again on 2026-11-30 from the same IP:
+
+| Client | `/company/remote-jobs` | Data route |
+|---|---|---|
+| impit `chrome` | `200`, buildId present | `200 application/json` |
+| impit `firefox` | `200`, buildId present | `200 application/json` |
+| Node `fetch` defaults (no browser profile) | no response, request timeout at 30 s | not tested |
+
+`/`, `/remote-jobs` and `/blog` returned `403 Access Denied` from the same IP at the same time, while
+`/company/remote-jobs` returned `200`. Akamai's block is per path, so the buildId page is the only
+HTML request the run may depend on.
+
 
 ## Failure log (append-only)
 
@@ -162,6 +187,40 @@ No target-required headers were found beyond the client's own browser profile. N
 | 2026-11-26 | `403 Access Denied` on every `/remote-jobs/*` HTML request, JSON route fine | Akamai bot rule on the job HTML routes from this IP | read buildId from `/company/remote-jobs`, use the JSON data route |
 | 2026-11-26 | `404 text/html` from the data route | buildId was captured before a site deploy | re-read buildId from `/company/remote-jobs` and retry once |
 | 2026-11-26 | Location input returned worldwide jobs | the old `searchlocation` + `useclocation` params do nothing | use `location=<place>` and keep the client-side location check |
+| 2026-11-30 | `startUrl` keyword ignored, wrong jobs saved | the schema `keyword` default was resolved into `input.keyword` and won over the URL | `resolveSearch` gives the URL's `searchkeyword` precedence when present |
+| 2026-11-30 | A `200` challenge page or `403` on the data route killed the run | the page request had no recovery and one sticky session | one session refresh (new IP, new profile) plus a fresh buildId, then a clear failure |
+| 2026-11-30 | BuildId page was the only HTML dependency | no fallback when Akamai rejects the profile or IP | retry with a new session and the firefox profile before failing |
+
+## Verified runs (cloud, 2026-11-30, build 1.0.3 before the recovery change)
+
+| Input | Proxy | Runs | Result |
+|---|---|---|---|
+| 8 keyword/location/limit variants | Apify Proxy (schema default) | 8 | 8 `SUCCEEDED`, 20-100 items |
+| 4 variants incl. empty input and `startUrl` | Apify Proxy | 4 | 3 `SUCCEEDED`; the `startUrl` run searched the schema keyword (defect, fixed below) |
+| 6 keyword/location/limit variants | none (`proxyConfiguration: {}`) | 6 | 6 `SUCCEEDED`, 20-100 items |
+
+No failure was reproduced in this window, so the 50% report could not be measured directly. The
+run history in this account held 4 earlier runs, all `SUCCEEDED`. The changes below target the
+paths that can fail intermittently without leaving a trace in the code: one blocked HTML request,
+a challenge page on the data route, and a dead proxy IP.
+
+## Verified runs after the recovery change (cloud, 2026-11-30, builds 1.0.4-1.0.6)
+
+| Input | Run | Result |
+|---|---|---|
+| `{"keyword":"software engineer"}` (Store-test shape) | `Hm7F5uLSItk5YvcAJ` | `SUCCEEDED`, 20 items, 20 unique ids, every item has `title` and `url`, 4 s |
+| `{}` | `bpGkYJlf0VIgk9CVd` | `SUCCEEDED`, 20 items, keyword default applied |
+| `startUrl=...searchkeyword=product+manager&page=2` | `6WIibK8DRBDtdL7qd` | `SUCCEEDED`, 20 items, log shows `keyword="product manager"` (was `software engineer` before) |
+| `keyword=data analyst, location=Germany` | `14rLG33dHrTZXydZ6` | `SUCCEEDED`, 20 items, all 20 open to Germany |
+| `keyword=engineer, results_wanted=100, max_pages=3` | `p4Pn5daoNBj1c0dXh` | `SUCCEEDED`, 100 items, 100 unique ids, 3 pages |
+| `keyword=zzzzqqqqxyw` (no matches) | `2nbGJIIrWF6yQlD8i` | `SUCCEEDED`, 0 items, log: `stop=no more results` |
+| Build 1.0.6 (final): Store-test shape | `xx1jBixX5bg2uUbwV` | `SUCCEEDED`, 20 items, 20 unique ids, 1.7 s |
+| Build 1.0.5: Store-test shape, Germany, 100 jobs / 3 pages, `startUrl` page 2 | `tTvzlv3zN9SQAZtMa`, `GKXkf6vpcoKUN5VxL`, `idNT3epbUAav0owx6`, `sAdXsD3yemaT4yr2d` | 4 `SUCCEEDED`, 20/20/100/20 items, unique ids, every item has `url` |
+
+Before (1.0.3) and after (1.0.4-1.0.5) samples, same input family: 22 observed runs / 22 `SUCCEEDED` before,
+10 / 10 after. The 50% failure report was not reproducible from run history, so these numbers prove the
+change did not regress normal runs; the recovery paths themselves are proven by the injected-failure tests
+in `test/fetch.test.mjs` (403, 200-HTML challenge, 429, timeout, stale buildId, persistent block).
 
 ## Verified runs (local, 2026-11-26)
 
@@ -170,7 +229,7 @@ No target-required headers were found beyond the client's own browser profile. N
 | `keyword=data analyst`, `results_wanted=120`, `max_pages=4` | 120 unique jobs over 3 pages |
 | `keyword=software engineer`, `location=Germany`, `results_wanted=20` | 20 jobs, every one open to Germany |
 | 429 twice on the data route (fault injection) | retried and completed, 1 job saved |
-| malformed JSON body with `200` (fault injection) | run failed with `Search endpoint returned HTTP 200`, no items written |
+| malformed JSON body with `200` (fault injection) | run failed with `Search endpoint returned HTTP 200`, no items written. Now recovered by one session refresh (`test/fetch.test.mjs`) |
 
 ## Cloud runs
 

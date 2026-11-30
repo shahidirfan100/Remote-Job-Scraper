@@ -8,6 +8,7 @@ import {
     locationMatches,
     mapJob,
     parseStartUrl,
+    resolveSearch,
 } from '../src/parse.js';
 
 // Real job object captured from the search endpoint on 2026-11-26.
@@ -92,4 +93,16 @@ test('parseStartUrl reads keyword and page', () => {
     );
     assert.deepEqual(parseStartUrl(''), { keyword: '', page: 1 });
     assert.deepEqual(parseStartUrl('not a url'), { keyword: '', page: 1 });
+});
+
+test('resolveSearch uses the startUrl keyword over the injected keyword default', () => {
+    assert.deepEqual(
+        resolveSearch({ startUrl: 'https://remote.co/remote-jobs/search?searchkeyword=marketing+manager&page=2', keyword: 'software engineer' }),
+        { keyword: 'marketing manager', page: 2 },
+    );
+});
+
+test('resolveSearch uses the keyword when the startUrl has none', () => {
+    assert.deepEqual(resolveSearch({ keyword: ' python developer ' }), { keyword: 'python developer', page: 1 });
+    assert.deepEqual(resolveSearch({}), { keyword: '', page: 1 });
 });

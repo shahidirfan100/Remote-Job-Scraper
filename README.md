@@ -58,8 +58,8 @@ Boolean flags such as `is_featured`, `is_telecommute` and `is_flexible_schedule`
 | `location` | String | No | none | Country or city filter. Leave empty for worldwide results |
 | `results_wanted` | Integer | No | `20` | Maximum number of jobs to save |
 | `max_pages` | Integer | No | `10` | Maximum number of result pages to read |
-| `startUrl` | String | No | none | A Remote.co search URL. Its keyword and page are used as the starting point |
-| `proxyConfiguration` | Object | No | Apify Proxy off | Proxy settings for the run |
+| `startUrl` | String | No | none | A Remote.co search URL. Its keyword and page win over the `keyword` field when the URL contains one |
+| `proxyConfiguration` | Object | No | Apify Proxy on | Proxy settings for the run. Set `useApifyProxy` to `false`, or clear the field, to run without a proxy |
 
 ### Basic search
 
@@ -90,6 +90,8 @@ Boolean flags such as `is_featured`, `is_telecommute` and `is_flexible_schedule`
   "max_pages": 4
 }
 ```
+
+The URL's `searchkeyword` and `page` are used as given. The `keyword` field is ignored for this run, so a keyword left in the Console form does not change the search.
 
 ## Sample output
 
@@ -125,6 +127,7 @@ Boolean flags such as `is_featured`, `is_telecommute` and `is_flexible_schedule`
 - A specific location returns fewer, more relevant jobs. Location is a relevance filter, so read `candidate_locations` and `countries` when you need a strict match.
 - `max_pages` limits how far the run reads. 50 jobs per page are available.
 - The same job can appear on several pages. Duplicates are removed inside a run.
+- When both `startUrl` and `keyword` are set, a URL that carries a `searchkeyword` decides the search; otherwise `keyword` does.
 
 ## Proxy configuration
 
@@ -154,7 +157,11 @@ No. It selects roles that are open to that location, which can include global ro
 
 ### What happens when there are no more results?
 
-The run stops at the first empty page.
+The run stops at the first empty page and reports the stop reason in the final log line.
+
+### What happens when Remote.co rejects a request?
+
+The actor retries with a fresh session, a new proxy IP when a proxy is configured, and a fresh site build id. If the first page still fails, the run fails with the HTTP status in the message. If a later page fails, the jobs already saved are kept and the log names the page that stopped the run.
 
 ## Support
 
