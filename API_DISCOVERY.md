@@ -217,8 +217,8 @@ a challenge page on the data route, and a dead proxy IP.
 | Build 1.0.6 (final): Store-test shape | `xx1jBixX5bg2uUbwV` | `SUCCEEDED`, 20 items, 20 unique ids, 1.7 s |
 | Build 1.0.5: Store-test shape, Germany, 100 jobs / 3 pages, `startUrl` page 2 | `tTvzlv3zN9SQAZtMa`, `GKXkf6vpcoKUN5VxL`, `idNT3epbUAav0owx6`, `sAdXsD3yemaT4yr2d` | 4 `SUCCEEDED`, 20/20/100/20 items, unique ids, every item has `url` |
 
-Before (1.0.3) and after (1.0.4-1.0.5) samples, same input family: 22 observed runs / 22 `SUCCEEDED` before,
-10 / 10 after. The 50% failure report was not reproducible from run history, so these numbers prove the
+Before (1.0.3) and after (1.0.4-1.0.6) samples, same input family: 22 observed runs / 22 `SUCCEEDED` before,
+12 / 12 after. The 50% failure report was not reproducible from run history, so these numbers prove the
 change did not regress normal runs; the recovery paths themselves are proven by the injected-failure tests
 in `test/fetch.test.mjs` (403, 200-HTML challenge, 429, timeout, stale buildId, persistent block).
 
