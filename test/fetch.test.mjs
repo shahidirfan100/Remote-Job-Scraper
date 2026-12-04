@@ -23,7 +23,7 @@ const jobsPage = (buildId) => json(200, {
     pageProps: { jobCardData: { jobs: { results: [{ id: buildId }] } } },
 });
 
-const setup = (handler) => {
+const setup = (handler, options = {}) => {
     const opened = [];
     const warnings = [];
     const fetcher = createFetcher({
@@ -33,6 +33,7 @@ const setup = (handler) => {
         },
         log: { warning: (message) => warnings.push(message) },
         sleepMs: async () => {},
+        ...options,
     });
     return { fetcher, opened, warnings };
 };
@@ -144,7 +145,45 @@ test('reports the last HTTP status when the build id page keeps failing', async 
     await fetcher.open();
 
     await assert.rejects(fetcher.resolveBuildId(), /last HTTP 403/);
+    assert.deepEqual(opened, [false, true, true]);
+});
+
+test('reads the build id from the alternate page when the primary path is blocked', async () => {
+    let pageReads = 0;
+    const { fetcher, opened } = setup((url) => {
+        if (url.includes('/company/remote-jobs')) {
+            pageReads += 1;
+            return html(403);
+        }
+        return html(200, BUILD_PAGE);
+    });
+    await fetcher.open();
+
+    assert.equal(await fetcher.resolveBuildId(), 'bid-one');
+    assert.equal(pageReads, 1);
     assert.deepEqual(opened, [false, true]);
+});
+
+test('stops when a page past the first keeps returning 404', async () => {
+    const { fetcher, opened } = setup((url) => (url.includes('_next/data') ? html(404) : html(200, BUILD_PAGE)));
+    await fetcher.open();
+    const page = await fetcher.fetchJobsPage({ keyword: 'engineer', location: '', page: 2 }, 'bid-one');
+
+    assert.deepEqual(page.jobs.results, []);
+    // One build id refresh, no session rotation: past the last page is an end, not a block.
+    assert.deepEqual(opened, [false]);
+});
+
+test('stops retrying when the run deadline has passed', async () => {
+    let requests = 0;
+    const { fetcher } = setup(() => {
+        requests += 1;
+        return html(200, BUILD_PAGE);
+    }, { deadline: Date.now() - 1 });
+    await fetcher.open();
+
+    await assert.rejects(fetcher.resolveBuildId(), (error) => error.code === 'TIME_BUDGET');
+    assert.equal(requests, 0);
 });
 
 test('rotates the session when the data route keeps timing out', async () => {

@@ -131,7 +131,7 @@ The URL's `searchkeyword` and `page` are used as given. The `keyword` field is i
 
 ## Proxy configuration
 
-Requests usually succeed without a proxy. If your environment is rate limited, turn Apify Proxy on in the input and the run will route through it.
+Apify Proxy is on by default. Set `useApifyProxy` to `false`, or clear the field, to run over your own connection. A blocked or rate-limited request is retried once from a fresh session before the run gives up on that page.
 
 ## Integrations
 
@@ -153,7 +153,7 @@ Up to 50 jobs per page and as many pages as `max_pages` allows, limited by `resu
 
 ### Does the location filter match every job exactly?
 
-No. It selects roles that are open to that location, which can include global roles. Use `countries` and `candidate_locations` to filter further.
+No. It selects roles that are open to that location, which can include global roles. Use `countries` and `candidate_locations` to filter further. If the listing text never contains the place you entered, such as `USA` or `Europe`, the jobs returned by Remote.co's own filter are kept instead of dropping the page.
 
 ### What happens when there are no more results?
 
@@ -161,7 +161,7 @@ The run stops at the first empty page and reports the stop reason in the final l
 
 ### What happens when Remote.co rejects a request?
 
-The actor retries with a fresh session, a new proxy IP when a proxy is configured, and a fresh site build id. If the first page still fails, the run fails with the HTTP status in the message. If a later page fails, the jobs already saved are kept and the log names the page that stopped the run.
+The actor retries with a fresh session, a new proxy IP when a proxy is configured, and a fresh site build id. If the first page still fails, the run fails with the HTTP status in the message. If a later page fails, the jobs already saved are kept and the log names the page that stopped the run. The run also stops before the platform timeout and keeps everything it has collected.
 
 ## Support
 

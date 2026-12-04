@@ -5,6 +5,7 @@ import {
     buildPageUrl,
     createDedupeKey,
     extractBuildId,
+    filterByLocation,
     locationMatches,
     mapJob,
     parseStartUrl,
@@ -78,6 +79,15 @@ test('locationMatches filters on country and city', () => {
     assert.equal(locationMatches(job, 'united states'), true);
     assert.equal(locationMatches(job, 'Columbus'), true);
     assert.equal(locationMatches(job, 'Germany'), false);
+});
+
+test('filterByLocation keeps the site results when the strict text check finds none', () => {
+    const other = { ...job, jobLocations: ['Berlin, Germany'], countries: ['Germany'], allowedCandidateLocation: [], states: [], cities: [] };
+    assert.deepEqual(filterByLocation([job, other], 'Columbus'), [job]);
+    assert.deepEqual(filterByLocation([job, other], 'Germany'), [other]);
+    // "USA" and "Europe" are accepted by the site filter but absent from listing text.
+    assert.deepEqual(filterByLocation([job, other], 'USA'), [job, other]);
+    assert.deepEqual(filterByLocation([job, other], ''), [job, other]);
 });
 
 test('createDedupeKey is stable per id and falls back to url', () => {

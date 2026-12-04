@@ -1,5 +1,7 @@
 export const BASE_URL = 'https://remote.co';
 export const BUILD_ID_URL = `${BASE_URL}/company/remote-jobs`;
+// Verified 2026-12-04: serves the same Next.js build id, so a block on the primary path is survivable.
+export const BUILD_ID_FALLBACK_URL = `${BASE_URL}/company`;
 
 export const hasValue = (value) => {
     if (value === null || value === undefined) return false;
@@ -95,6 +97,14 @@ export const locationMatches = (job, locationNeedle) => {
         .join(' | ')
         .toLowerCase();
     return haystack.includes(locationNeedle.toLowerCase());
+};
+
+// Remote.co's own location filter is authoritative. The text check only refines it, so a query
+// like "USA" or "Europe" must not empty a page the site already filtered for that location.
+export const filterByLocation = (jobs, location) => {
+    if (!location) return jobs;
+    const matched = jobs.filter((job) => locationMatches(job, location));
+    return matched.length > 0 ? matched : jobs;
 };
 
 export const mapJob = (job, keyword, location) => {

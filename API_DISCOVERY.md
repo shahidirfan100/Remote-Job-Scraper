@@ -22,10 +22,14 @@ not blocked.
 | Item | Value |
 |---|---|
 | buildId source | `GET https://remote.co/company/remote-jobs` then regex `<script id="__NEXT_DATA__" type="application/json">` -> `buildId` |
+| buildId fallback | `GET https://remote.co/company` serves the same build id (verified 2026-12-04); used on the second attempt with a fresh session |
 | Query params | `searchkeyword`, `location` (only when the location input is set), `page` (1-based) |
 | Page size | fixed at 50 (`resultPerPage`) |
 | Required headers | none beyond a normal browser profile; impit's chrome profile is enough |
+| Client timeout | 15 s per request. impit's default is 30 s (measured against a local tarpit), too long once retries stack up |
+| Run deadline | `ACTOR_TIMEOUT_AT - 30 s`; request timeouts, retries, backoff and pagination all stop there, so the platform never kills the run |
 | Stale buildId | data route returns `404 text/html`, so buildId is re-read and the request retried once |
+| Page past the end | a data-route `404` after a fresh buildId on page > 1 means the result set ended; the actor stops instead of treating it as a block |
 | Blocked request | buildId page or data route returns `403`, a challenge page with `200 text/html`, or tarpits: the run opens one new session (fresh proxy IP, chrome -> firefox profile) and reads the buildId again, then retries the page once |
 | Recovery budget | one recovery per page. Page 1 failure ends the run with the HTTP status; a later page stops pagination and keeps the jobs already saved |
 
@@ -97,14 +101,17 @@ Notes on fields:
 
 ## Flow and single points of failure
 
-1. `GET /company/remote-jobs` -> buildId. **Single HTML dependency.** A `403`, a tarpit or a page
-   without `__NEXT_DATA__` is retried once with a new session (new proxy IP, firefox profile).
-   Failure here ends the run before any data exists.
+1. `GET /company/remote-jobs` -> buildId. **Single HTML dependency.** A `403`, a tarpit, a page without
+   `__NEXT_DATA__`, or a timeout is retried with a new session on `/company` (second attempt) and then on
+   the primary route again (third attempt). Failure here ends the run before any data exists.
 2. `GET /_next/data/<buildId>/remote-jobs/search.json?...&page=N` -> 50 jobs.
-   A `404` means the buildId is stale and is re-read once.
+   A `404` means the buildId is stale and is re-read once. A `404` that survives the refresh on
+   page > 1 means the page is past the last result, so pagination stops normally.
    A `403`, `429`, `5xx` or a non-JSON `200` triggers one session refresh plus a new buildId.
 3. Map + client-side location filter + id dedupe -> `Dataset.pushData` per page.
    Each page is pushed before the next request, so a later failure never discards saved jobs.
+4. Request timeouts, retries and backoff stop at `ACTOR_TIMEOUT_AT - 30 s`. When the budget runs out the
+   run ends `Succeeded` with the pages already saved instead of being killed by the platform.
 
 ## Pagination
 
@@ -179,6 +186,21 @@ Profile sensitivity, measured again on 2026-11-30 from the same IP:
 `/company/remote-jobs` returned `200`. Akamai's block is per path, so the buildId page is the only
 HTML request the run may depend on.
 
+## Build id page probe (2026-12-04, direct, impit chrome)
+
+| Route | Status | Content type | Length | buildId |
+|---|---|---|---|---|
+| `/company/remote-jobs` | `200` | `text/html` | 54353 | `2vo5MqLA1ioSZFiIdhApq` |
+| `/company` | `200` | `text/html` | 54353 | `2vo5MqLA1ioSZFiIdhApq` |
+| `/about-us` | `200` | `text/html` | 61293 | none (no `__NEXT_DATA__`) |
+| `/blog` | `403` | `text/html` | 511 | none |
+| `/remote-jobs` | `403` | `text/html` | 522 | none |
+| `/remote-jobs/search` | `403` | `text/html` | 533 | none |
+| `/career-advice` | `404` | `text/html` | 54659 | none |
+
+`/company` is the only other route that served the build id, so it is the documented fallback.
+The data route still works for a stale-but-existing buildId only until the next deploy.
+
 
 ## Failure log (append-only)
 
@@ -190,6 +212,11 @@ HTML request the run may depend on.
 | 2026-11-30 | `startUrl` keyword ignored, wrong jobs saved | the schema `keyword` default was resolved into `input.keyword` and won over the URL | `resolveSearch` gives the URL's `searchkeyword` precedence when present |
 | 2026-11-30 | A `200` challenge page or `403` on the data route killed the run | the page request had no recovery and one sticky session | one session refresh (new IP, new profile) plus a fresh buildId, then a clear failure |
 | 2026-11-30 | BuildId page was the only HTML dependency | no fallback when Akamai rejects the profile or IP | retry with a new session and the firefox profile before failing |
+| 2026-12-04 | A tarpit could get the run killed at the platform timeout after data was already saved | no client timeout was set (impit default is 30 s, measured against a local tarpit) and retries had no run-wide deadline; one tarpitted page plus its recovery could spend ~165 s | 15 s client timeout, each request clamped to the remaining budget, retries and backoff stop at `ACTOR_TIMEOUT_AT - 30 s`; the run ends `Succeeded` with the saved jobs |
+| 2026-12-04 | A later-page failure failed a healthy run when no job had been saved yet | the catch tested `saved === 0` instead of "has any page succeeded", which misfires when the location filter matches nothing early | stop when at least one page was read; fail only when page 1 produced nothing |
+| 2026-12-04 | A page past the last result did two buildId reads, a session rotation and logged a block | a `404` after the buildId refresh was not separated from a rejected request | `404` on page > 1 after the refresh returns an empty page and stops pagination |
+| 2026-12-04 | A block on `/company/remote-jobs` alone ended the run | the buildId had a single HTML route | `/company` verified as a second buildId page, tried on the second attempt with a fresh session |
+| 2026-12-04 | `location=USA`, `Europe` and `Remote` returned `Succeeded` with 0 items while the site returned 50 relevant jobs per page | a strict substring check on `jobLocations`/`countries` was applied after the site's own relevance filter and rejected every job for aliases and region names | `filterByLocation` keeps the site's filtered page when the strict check matches nothing; live re-run now saves 20/20 for all three inputs |
 
 ## Verified runs (cloud, 2026-11-30, build 1.0.3 before the recovery change)
 
@@ -230,6 +257,9 @@ in `test/fetch.test.mjs` (403, 200-HTML challenge, 429, timeout, stale buildId, 
 | `keyword=software engineer`, `location=Germany`, `results_wanted=20` | 20 jobs, every one open to Germany |
 | 429 twice on the data route (fault injection) | retried and completed, 1 job saved |
 | malformed JSON body with `200` (fault injection) | run failed with `Search endpoint returned HTTP 200`, no items written. Now recovered by one session refresh (`test/fetch.test.mjs`) |
+| `ACTOR_TIMEOUT_AT` set to `now + 35 s` (deadline `now + 5 s`), `keyword=engineer`, `results_wanted=500` | `Succeeded`, exit 0, 50 items kept, `stop=time budget` |
+| data-route page 9999 against the live API | HTTP `404`, now treated as the end of the result set; covered in `test/fetch.test.mjs` |
+| default local input | 20 items, 1 page, `stop=results reached`, 5.2 s |
 
 ## Cloud runs
 

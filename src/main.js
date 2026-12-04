@@ -2,9 +2,10 @@ import { Actor, log } from 'apify';
 import { Dataset } from 'crawlee';
 import { Impit } from 'impit';
 
-import { createFetcher } from './fetch.js';
+import { createFetcher, REQUEST_TIMEOUT_MS, TIME_MARGIN_MS } from './fetch.js';
 import {
     createDedupeKey,
+    filterByLocation,
     locationMatches,
     mapJob,
     resolveSearch,
@@ -33,10 +34,18 @@ await Actor.main(async () => {
     const openSession = async ({ rotate = false } = {}) => {
         if (rotate) profileIndex = (profileIndex + 1) % PROFILES.length;
         const proxyUrl = proxyConfiguration ? await proxyConfiguration.newUrl() : null;
-        return new Impit({ browser: PROFILES[profileIndex], ...(proxyUrl ? { proxyUrl } : {}) });
+        return new Impit({
+            browser: PROFILES[profileIndex],
+            timeout: REQUEST_TIMEOUT_MS,
+            ...(proxyUrl ? { proxyUrl } : {}),
+        });
     };
 
-    const fetcher = createFetcher({ openSession, log });
+    // Stop collecting before the platform timeout: a killed run is a failed run, even with data.
+    const { timeoutAt } = Actor.getEnv();
+    const deadline = timeoutAt ? timeoutAt.getTime() - TIME_MARGIN_MS : Infinity;
+
+    const fetcher = createFetcher({ openSession, log, deadline });
     await fetcher.open();
 
     log.info(`Search: keyword="${keyword}", location="${location || 'any'}", max ${resultsWanted} jobs / ${maxPages} pages`);
@@ -52,10 +61,10 @@ await Actor.main(async () => {
         try {
             fetched = await fetcher.fetchJobsPage({ keyword, location, page }, buildId);
         } catch (error) {
-            // A failed first page leaves nothing to deliver; a later page keeps the jobs already saved.
-            if (saved === 0) throw error;
+            // A later page keeps the jobs already saved; only a first-page failure ends the run.
+            if (lastPage < firstPage) throw error;
             log.warning(`Stopping at page ${page}: ${error.message}`);
-            stopReason = 'request failed';
+            stopReason = error.code === 'TIME_BUDGET' ? 'time budget' : 'request failed';
             break;
         }
         buildId = fetched.buildId;
@@ -70,10 +79,13 @@ await Actor.main(async () => {
             break;
         }
 
+        const candidates = filterByLocation(results, location);
+        if (location && candidates.length > 0 && !candidates.some((job) => locationMatches(job, location))) {
+            log.warning(`Page ${page}: no listing text matched "${location}", kept the site's filtered results`);
+        }
         const batch = [];
-        for (const job of results) {
+        for (const job of candidates) {
             if (saved + batch.length >= resultsWanted) break;
-            if (!locationMatches(job, location)) continue;
 
             const mapped = mapJob(job, keyword, location);
             const key = createDedupeKey(job, mapped);
