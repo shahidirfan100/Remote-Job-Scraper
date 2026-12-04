@@ -261,6 +261,37 @@ in `test/fetch.test.mjs` (403, 200-HTML challenge, 429, timeout, stale buildId, 
 | data-route page 9999 against the live API | HTTP `404`, now treated as the end of the result set; covered in `test/fetch.test.mjs` |
 | default local input | 20 items, 1 page, `stop=results reached`, 5.2 s |
 
+## Published actor state (checked 2026-12-04)
+
+`shahidirfan/remote-job-scraper` (actor id `5uOmg5Uc7Dd4rXBkV`) is public, builds from the GitHub
+repo `shahidirfan100/Remote-Job-Scraper`, and its latest build is `0.0.31`, finished
+`2026-11-30T10:04:45Z` from repo HEAD `e88e152` (the code without the fixes below).
+Public 30-day run stats: **305 FAILED, 130 SUCCEEDED, 5 ABORTED, 0 TIMED-OUT of 440 runs**.
+The failures are not timeouts, so they are error exits from the old extraction path; per-run
+logs are private and could not be read from this account. The 2026-11-26 rebuild and the
+recovery change landed near the end of that window, so the aggregate includes the earlier
+HTML-scraping era.
+
+## Verification on just_martin (build 1.0.7, 2026-12-04)
+
+The committed fixes were pushed with the Apify CLI as `just_martin/remote-co-jobs-scraper`,
+actor `HTEHG9th0IxyE79kF`, build `UKtzGcTZc49f0JTv0` (1.0.7), tag `latest`, build `SUCCEEDED`.
+All runs used the schema's Apify Proxy default.
+
+| Input | Run | Result |
+|---|---|---|
+| `{"keyword":"software engineer","results_wanted":20}` (Store-test shape) | `SHsO7FaYpHZoKmyob` | `SUCCEEDED`, 20 items, 5 s |
+| `{}` | `aFUkdzW4IkfIhRGEx` | `SUCCEEDED`, 20 items, keyword default applied |
+| `location=USA` | `szNXtLRlDou4l50XE` | `SUCCEEDED`, 20 items; strict text check fell back to the site's filtered page (was 0 before) |
+| `startUrl` with `searchkeyword=product+manager&page=2` | `aOpDgFr8nHDycvSnx` | `SUCCEEDED`, 20 items, log shows `keyword="product manager"`, page 2 |
+| `keyword=engineer`, 100 wanted, 3 pages | `mpaBqu9k1dn9xQCzu` | `SUCCEEDED`, 100 items, 2 pages |
+| `keyword=zzzzqqqqxyw` (no matches) | `6eUajWPLHzEy54lj4` | `SUCCEEDED`, 0 items, `stop=no more results` |
+| `keyword=data analyst`, `location=Germany` | `1tOF2iPgirqDalvld` | `SUCCEEDED`, 20 items, strict text check still active |
+
+Item counts come from the actor's own per-page save logs; those datasets are private to the
+`just_martin` account. This actor's run timeout is 3600 s, so the deadline uses the run's
+`ACTOR_TIMEOUT_AT` rather than a fixed 300 s.
+
 ## Cloud runs
 
 | Date | Actor | Run | Result |
