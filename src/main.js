@@ -60,6 +60,9 @@ await Actor.main(async () => {
         let fetched;
         try {
             fetched = await fetcher.fetchJobsPage({ keyword, location, page }, buildId);
+            if (!Array.isArray(fetched.jobs?.results)) {
+                throw new Error(`Remote.co page ${page} did not include a job results array.`);
+            }
         } catch (error) {
             // A later page keeps the jobs already saved; only a first-page failure ends the run.
             if (lastPage < firstPage) throw error;
@@ -72,9 +75,7 @@ await Actor.main(async () => {
         const results = toArray(fetched.jobs?.results);
 
         if (results.length === 0) {
-            // Distinguish "no matches" from a changed response shape; only one is worth alerting on.
-            if (!fetched.jobs) log.warning('Search response had no jobCardData; the response shape may have changed');
-            else log.info(`Page ${page} had no results, stopping`);
+            log.info(`Page ${page} had no results, stopping`);
             stopReason = 'no more results';
             break;
         }
